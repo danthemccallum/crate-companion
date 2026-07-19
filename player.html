@@ -149,8 +149,8 @@
     <label>Active hours (shut-off timer)</label>
     <div class="hint">Outside these hours the player stays dark and silent</div>
     <div class="row">
-      <input id="cfg-start" type="time" value="08:00">
-      <input id="cfg-end" type="time" value="18:00">
+      <input id="cfg-start" type="time" value="12:00">
+      <input id="cfg-end" type="time" value="04:00">
     </div>
   </div>
 
@@ -191,6 +191,8 @@ const DEFAULTS = {
   tier2: 'https://www.youtube.com/watch?v=4I31OU3n83I', // Paul Dinning — 8h forest birds
   tier3: '',                                            // owner's voice — set in settings
   ntfy: '',                                             // pick your own private topic in settings
+  start: '12:00',                                       // active hours: noon…
+  end: '04:00',                                         // …to 4am (wraps past midnight)
 };
 
 const AUDIO_EXTS = /\.(mp3|m4a|aac|ogg|wav|flac)$/i;
@@ -482,7 +484,7 @@ function updateClock() {
   const el = document.getElementById('idle-clock');
   if (el) el.textContent = 'Device time: ' +
     new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
-    (state.cfg ? `  ·  active ${state.cfg.start || '08:00'}–${state.cfg.end || '18:00'}` : '');
+    (state.cfg ? `  ·  active ${state.cfg.start || DEFAULTS.start}–${state.cfg.end || DEFAULTS.end}` : '');
 }
 setInterval(updateClock, 30 * 1000);
 updateClock();
@@ -511,8 +513,8 @@ function withinActiveHours() {
   const now = new Date();
   const cur = now.getHours() * 60 + now.getMinutes();
   const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
-  const s = toMin(state.cfg.start || '08:00');
-  const e = toMin(state.cfg.end || '18:00');
+  const s = toMin(state.cfg.start || DEFAULTS.start);
+  const e = toMin(state.cfg.end || DEFAULTS.end);
   if (s === e) return true; // identical start/end = always active
   // window crossing midnight (e.g. 18:00-01:00) wraps instead of never matching
   return s < e ? (cur >= s && cur < e) : (cur >= s || cur < e);
@@ -540,8 +542,8 @@ function openPanel() {
   document.getElementById('cfg-tier2').value = c.tier2 || DEFAULTS.tier2;
   document.getElementById('cfg-tier3').value = c.tier3 || DEFAULTS.tier3;
   document.getElementById('cfg-sensitivity').value = c.sensitivity || '4';
-  document.getElementById('cfg-start').value = c.start || '08:00';
-  document.getElementById('cfg-end').value = c.end || '18:00';
+  document.getElementById('cfg-start').value = c.start || DEFAULTS.start;
+  document.getElementById('cfg-end').value = c.end || DEFAULTS.end;
   document.getElementById('cfg-ntfy').value = c.ntfy || DEFAULTS.ntfy;
   renderLogPreview();
   panel.classList.add('open');
