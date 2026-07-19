@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Crate Companion</title>
+<style>
+  :root {
+    --bg: #faf6ef;
+    --card: #ffffff;
+    --ink: #3d3229;
+    --soft: #8a7a68;
+    --accent: #7fb069;
+    --alert: #e07a5f;
+    --radius: 24px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; }
+  body {
+    font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--ink);
+    display: flex; flex-direction: column;
+  }
+
+  /* ---------- Player ---------- */
+  #stage { position: relative; flex: 1; background: #000; }
+  #media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
+  #yt-holder { position: absolute; inset: 0; display: none; }
+  #yt-frame, #yt-holder iframe { width: 100%; height: 100%; border: 0; }
+  #idle, #nowplaying {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px;
+    background: linear-gradient(160deg, #f5ead8, #e8d5c0);
+  }
+  #nowplaying { display: none; }
+  .paw { font-size: 72px; }
+  #nowplaying .paw { animation: breathe 4s ease-in-out infinite; }
+  @keyframes breathe {
+    0%, 100% { transform: scale(1); opacity: 0.85; }
+    50% { transform: scale(1.12); opacity: 1; }
+  }
+  .msg { font-size: 20px; color: var(--soft); }
+  #np-label { font-size: 26px; font-weight: 700; color: var(--ink); }
+
+  #statusbar {
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 16px; background: var(--card);
+    border-top: 1px solid #eee4d6; font-size: 14px; color: var(--soft);
+  }
+  #dot { width: 12px; height: 12px; border-radius: 50%; background: #bbb; transition: background .3s; }
+  #dot.listening { background: var(--accent); }
+  #dot.bark { background: var(--alert); }
+  #meter { flex: 1; height: 6px; background: #eee4d6; border-radius: 3px; overflow: hidden; }
+  #meter > div { height: 100%; width: 0%; background: var(--accent); transition: width .1s; }
+  #mode-label { font-weight: 600; color: var(--ink); }
+
+  /* ---------- Setup / settings panel ---------- */
+  #panel {
+    position: fixed; inset: 0; background: var(--bg); z-index: 10;
+    overflow-y: auto; padding: 24px; display: none;
+  }
+  #panel.open { display: block; }
+  #panel h1 { font-size: 22px; margin-bottom: 4px; }
+  #panel .sub { color: var(--soft); margin-bottom: 20px; font-size: 14px; }
+  .field { background: var(--card); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
+  .field label { display: block; font-weight: 600; font-size: 14px; margin-bottom: 6px; }
+  .field .hint { font-size: 12px; color: var(--soft); margin-bottom: 8px; }
+  .field input, .field select {
+    width: 100%; padding: 10px 12px; font-size: 15px;
+    border: 1px solid #ddd0bd; border-radius: 12px; background: #fffdf9;
+  }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  button.primary {
+    width: 100%; padding: 14px; font-size: 17px; font-weight: 700;
+    background: var(--accent); color: #fff; border: 0; border-radius: var(--radius);
+    margin-top: 8px;
+  }
+  button.ghost {
+    width: 100%; padding: 12px; font-size: 14px; background: none;
+    border: 1px solid #ddd0bd; border-radius: var(--radius);
+    color: var(--soft); margin-top: 10px;
+  }
+  #log-preview { font-size: 12px; color: var(--soft); white-space: pre-wrap; max-height: 140px; overflow-y: auto; }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <video id="media" playsinline></video>
+  <div id="yt-holder"><div id="yt-frame"></div></div>
+  <div id="nowplaying">
+    <div class="paw">🐾</div>
+    <div id="np-label">Calm music</div>
+    <div class="msg" id="np-file"></div>
+  </div>
+  <div id="idle">
+    <div class="paw">🐾</div>
+    <div class="msg" id="idle-msg">Resting — listening for Mika</div>
+    <div class="msg" id="idle-clock" style="font-size: 15px; opacity: 0.7;"></div>
+    <div id="mic-status" style="font-size: 26px; font-weight: 700; margin-top: 12px;">mic starting…</div>
+    <div id="vu" style="width: 70%; max-width: 500px; height: 26px; background: #d8cbb8; border-radius: 13px; position: relative; overflow: hidden;">
+      <div id="vu-fill" style="height: 100%; width: 0%; background: #7fb069; border-radius: 13px; transition: width .08s;"></div>
+      <div id="vu-trig" style="position: absolute; top: 0; bottom: 0; width: 3px; background: #e07a5f; left: 20%;"></div>
+    </div>
+    <div class="msg" id="vu-label" style="font-size: 14px;">sound level · red line = bark trigger</div>
+  </div>
+</div>
+
+<div id="statusbar">
+  <div id="dot"></div>
+  <div id="mode-label">idle</div>
+  <div id="meter"><div id="meter-fill"></div></div>
+  <div id="level" style="font-size: 11px; min-width: 90px; text-align: right;"></div>
+  <div id="bark-count">0 barks</div>
+</div>
+
+<div id="panel">
+  <h1>🐾 Crate Companion setup</h1>
+  <div class="sub">Each tier plays a YouTube link (needs internet) or a local audio/video file placed next to player.html. The player escalates only if barking continues.</div>
+
+  <div class="field">
+    <label>Tier 1 — Calm music (plays first)</label>
+    <div class="hint">YouTube URL, or a file name like calm.mp3</div>
+    <input id="cfg-tier1" placeholder="https://youtube.com/... or calm.mp3">
+  </div>
+  <div class="field">
+    <label>Tier 2 — Nature sounds or video (if barking continues)</label>
+    <div class="hint">YouTube URL, or birds.mp3 / birds.mp4</div>
+    <input id="cfg-tier2" placeholder="https://youtube.com/... or birds.mp3">
+  </div>
+  <div class="field">
+    <label>Tier 3 — Your voice (if barking still continues)</label>
+    <div class="hint">Best option: record a voice memo and use it as a local file (voice.m4a) so it stays private. An unlisted YouTube upload also works.</div>
+    <input id="cfg-tier3" placeholder="voice.m4a">
+  </div>
+
+  <div class="field">
+    <label>Bark sensitivity</label>
+    <div class="hint">How loud (relative to background) a sound must be to count as a bark</div>
+    <select id="cfg-sensitivity">
+      <option value="2.5">High — quiet whines count</option>
+      <option value="4" selected>Medium — normal barks</option>
+      <option value="6">Low — only loud barking</option>
+    </select>
+  </div>
+
+  <div class="field">
+    <label>Active hours (shut-off timer)</label>
+    <div class="hint">Outside these hours the player stays dark and silent</div>
+    <div class="row">
+      <input id="cfg-start" type="time" value="08:00">
+      <input id="cfg-end" type="time" value="18:00">
+    </div>
+  </div>
+
+  <div class="field">
+    <label>Notify my phone (optional)</label>
+    <div class="hint">Install the free "ntfy" app, subscribe to a topic name, enter the same name here. Pick something unguessable — anyone who knows the topic can see and send its notifications.</div>
+    <input id="cfg-ntfy" placeholder="e.g. mydog-crate-x7k2q">
+  </div>
+
+  <div class="field">
+    <label>Session log</label>
+    <div id="log-preview">(no events yet)</div>
+    <button class="ghost" id="btn-export">Export log as CSV</button>
+    <button class="ghost" id="btn-clearlog">Clear log</button>
+  </div>
+
+  <button class="primary" id="btn-save">Save & start listening</button>
+</div>
+
+<script>
+/* =========================================================
+   Crate Companion v3 — hybrid media edition
+   - Each tier plays a YouTube link (when hosted over https)
+     or a local audio/video file (when run from local storage)
+   - Mic-based bark detection (adaptive baseline + spike)
+   - 3-tier escalation, active-hours timer (overnight supported)
+   - Big on-screen mic diagnostics (VU bar + status)
+   - Event log in localStorage, CSV export
+   - Optional ntfy.sh push when all tiers exhausted
+   - Uses Fully Kiosk JS API (window.fully) when present
+   ========================================================= */
+
+const LS_KEY = 'crateCompanionCfg';
+const LOG_KEY = 'crateCompanionLog';
+
+const DEFAULTS = {
+  tier1: 'https://www.youtube.com/watch?v=86TMfOoQMqM', // Relax My Dog — 10h calming music
+  tier2: 'https://www.youtube.com/watch?v=4I31OU3n83I', // Paul Dinning — 8h forest birds
+  tier3: '',                                            // owner's voice — set in settings
+  ntfy: '',                                             // pick your own private topic in settings
+};
+
+const AUDIO_EXTS = /\.(mp3|m4a|aac|ogg|wav|flac)$/i;
+const TIER_LABELS = ['', 'Calm music', 'Nature sounds', 'Your voice'];
+
+const state = {
+  cfg: null,
+  tier: 0,              // 0 = idle/resting, 1..3 = content tiers
+  barkTimes: [],        // timestamps of recent barks
+  lastEscalation: 0,
+  notified: false,
+  audioCtx: null,
+  analyser: null,
+  baseline: 0.01,       // adaptive ambient RMS
+  ytPlayer: null,
+  ytReady: false,
+};
+
+/* ---------- Config ---------- */
+function loadCfg() {
+  try { return JSON.parse(localStorage.getItem(LS_KEY)); } catch { return null; }
+}
+function saveCfg(cfg) { localStorage.setItem(LS_KEY, JSON.stringify(cfg)); }
+
+function parseYouTube(url) {
+  if (!url) return null;
+  const m = url.match(/(?:youtu\.be\/|v=|\/shorts\/|\/live\/)([\w-]{11})/);
+  const list = url.match(/[?&]list=([\w-]+)/);
+  if (list) return { type: 'playlist', id: list[1] };
+  if (m) return { type: 'video', id: m[1] };
+  return null;
+}
+
+/* ---------- Event log ---------- */
+function logEvent(type, detail = '') {
+  const log = getLog();
+  log.push({ t: new Date().toISOString(), type, detail });
+  if (log.length > 5000) log.splice(0, log.length - 5000);
+  localStorage.setItem(LOG_KEY, JSON.stringify(log));
+  renderLogPreview();
+}
+function getLog() {
+  try { return JSON.parse(localStorage.getItem(LOG_KEY)) || []; } catch { return []; }
+}
+function renderLogPreview() {
+  const log = getLog().slice(-12).reverse();
+  document.getElementById('log-preview').textContent =
+    log.length ? log.map(e => `${e.t.slice(5, 16).replace('T', ' ')}  ${e.type} ${e.detail}`).join('\n') : '(no events yet)';
+}
+
+/* ---------- YouTube engine ---------- */
+function loadYouTubeAPI() {
+  const tag = document.createElement('script');
+  tag.src = 'https://www.youtube.com/iframe_api';
+  document.head.appendChild(tag);
+}
+window.onYouTubeIframeAPIReady = () => {
+  state.ytPlayer = new YT.Player('yt-frame', {
+    playerVars: { autoplay: 0, controls: 0, disablekb: 1, rel: 0, loop: 1 },
+    events: {
+      onReady: () => { state.ytReady = true; },
+      onError: e => {
+        logEvent('error', 'youtube error ' + e.data + ' tier=' + state.tier);
+        showNowPlaying(state.tier, 'YouTube error ' + e.data + ' — check the link, or use a local file');
+      },
+    },
+  });
+};
+
+/* ---------- Local media engine ---------- */
+const media = document.getElementById('media');
+media.addEventListener('error', () => {
+  const file = (media.getAttribute('src') || 'file');
+  logEvent('error', 'media failed: ' + file);
+  showNowPlaying(state.tier, `Can't play ${file} — is it in the same folder as player.html?`);
+});
+
+/* ---------- Unified playback ---------- */
+function showNowPlaying(n, subtitle) {
+  document.getElementById('nowplaying').style.display = 'flex';
+  document.getElementById('np-label').textContent = TIER_LABELS[n] || '';
+  document.getElementById('np-file').textContent = subtitle || '';
+}
+
+function playTier(n) {
+  const src = (state.cfg['tier' + n] || '').trim();
+  if (!src) return false;
+  stopEngines();
+  document.getElementById('idle').style.display = 'none';
+  const yt = parseYouTube(src);
+  if (yt) {
+    if (!state.ytReady) {
+      showNowPlaying(n, 'YouTube not available (offline or local mode) — use a file name instead');
+      return true;
+    }
+    document.getElementById('yt-holder').style.display = 'block';
+    document.getElementById('nowplaying').style.display = 'none';
+    if (yt.type === 'playlist') {
+      state.ytPlayer.loadPlaylist({ list: yt.id, listType: 'playlist' });
+    } else {
+      state.ytPlayer.loadPlaylist([yt.id]); // single video as looping playlist
+    }
+    state.ytPlayer.setLoop(true);
+    state.ytPlayer.setVolume(70);
+  } else {
+    media.src = src;
+    media.loop = true;
+    media.volume = 0.7;
+    media.play().catch(() => setMicStatus('👆 Tap the screen once to allow sound', '#e07a5f'));
+    if (AUDIO_EXTS.test(src)) showNowPlaying(n, src);
+    else document.getElementById('nowplaying').style.display = 'none';
+  }
+  screenOn();
+  return true;
+}
+
+function stopEngines() {
+  media.pause();
+  media.removeAttribute('src');
+  media.load();
+  if (state.ytReady) state.ytPlayer.stopVideo();
+  document.getElementById('yt-holder').style.display = 'none';
+  document.getElementById('nowplaying').style.display = 'none';
+}
+
+function stopContent() {
+  stopEngines();
+  document.getElementById('idle').style.display = 'flex';
+}
+
+/* ---------- Fully Kiosk helpers ---------- */
+function screenOn()  { if (window.fully) { fully.turnScreenOn(); fully.setScreenBrightness(180); } }
+function screenRest(){ if (window.fully) { fully.setScreenBrightness(30); } }
+
+/* ---------- Bark detection ----------
+   Approach: rolling RMS baseline (adapts to whatever is playing,
+   including our own audio). A "bark" = short spike well above
+   baseline AND above an absolute floor. Debounced to 1/sec.     */
+async function startMic() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    setMicStatus('Mic API unavailable in this browser view', '#e07a5f');
+    throw new Error('no mediaDevices');
+  }
+  // if Android never answers the permission request, say so instead of hanging silently
+  const pendingHint = setTimeout(() =>
+    setMicStatus('Waiting for mic permission — check Android app permissions for Fully Kiosk', '#e07a5f'), 5000);
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: {
+    echoCancellation: true, noiseSuppression: false, autoGainControl: true,
+  }}).finally(() => clearTimeout(pendingHint));
+  state.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const srcNode = state.audioCtx.createMediaStreamSource(stream);
+  state.analyser = state.audioCtx.createAnalyser();
+  state.analyser.fftSize = 2048;
+  srcNode.connect(state.analyser);
+  document.getElementById('dot').classList.add('listening');
+  // browsers start audio suspended without a user gesture (e.g. on auto-boot);
+  // try to resume now, and any screen tap resumes it for certain
+  if (state.audioCtx.state !== 'running') state.audioCtx.resume().catch(() => {});
+  requestAnimationFrame(tick);
+}
+document.addEventListener('pointerdown', () => {
+  if (state.audioCtx && state.audioCtx.state !== 'running') state.audioCtx.resume().catch(() => {});
+});
+
+let lastBark = 0;
+let tickCount = 0;
+let lastAudible = 0;
+let micStartedAt = 0;
+let barkFlashUntil = 0;
+const buf = new Float32Array(2048);
+
+function setMicStatus(text, color) {
+  const el = document.getElementById('mic-status');
+  if (el && el.textContent !== text) { el.textContent = text; el.style.color = color; }
+}
+
+function tick() {
+  requestAnimationFrame(tick);
+  if (!state.analyser) return;
+  if (!micStartedAt) micStartedAt = Date.now();
+  if (state.audioCtx.state !== 'running') {
+    setMicStatus('👆 Tap the screen once to turn on the mic', '#e07a5f');
+    return;
+  }
+  state.analyser.getFloatTimeDomainData(buf);
+  let sum = 0;
+  for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+  const rms = Math.sqrt(sum / buf.length);
+  if (rms > 0.0015) lastAudible = Date.now();
+
+  // adaptive baseline: fast to rise with ambient, slow to fall
+  state.baseline = rms > state.baseline
+    ? state.baseline * 0.995 + rms * 0.005
+    : state.baseline * 0.9995 + rms * 0.0005;
+
+  const k = parseFloat(state.cfg?.sensitivity || 4);
+  const floors = { 2.5: 0.006, 4: 0.01, 6: 0.02 }; // absolute floor scales with sensitivity
+  const threshold = Math.max(state.baseline * k, floors[k] || 0.01);
+  const isSpike = rms > threshold;
+  document.getElementById('meter-fill').style.width = Math.min(100, rms * 800) + '%';
+  if (++tickCount % 3 === 0) {
+    document.getElementById('vu-fill').style.width = Math.min(100, rms * 800) + '%';
+    document.getElementById('vu-trig').style.left = Math.min(95, threshold * 800) + '%';
+  }
+  if (tickCount % 15 === 0) {
+    const lvl = document.getElementById('level');
+    if (lvl) lvl.textContent = `lvl ${(rms * 1000).toFixed(0)} / trig ${(threshold * 1000).toFixed(0)}`;
+    const now = Date.now();
+    if (now < barkFlashUntil) {
+      // bark flash owns the status line
+    } else if (now - lastAudible < 3000) {
+      setMicStatus(`Hearing sound ✓ (level ${(rms * 1000).toFixed(0)})`, '#3b6d11');
+    } else if (now - micStartedAt > 8000) {
+      setMicStatus('Mic is on but hearing nothing — if the room is not silent, check Fully Kiosk mic access', '#8a7a68');
+    } else {
+      setMicStatus('Listening…', '#8a7a68');
+    }
+  }
+
+  const now = Date.now();
+  if (isSpike && now - lastBark > 1000) {
+    lastBark = now;
+    onBark(rms);
+  }
+}
+
+/* ---------- Behavior state machine ---------- */
+const ESCALATE_BARKS = 4;        // barks within window to escalate
+const WINDOW_MS = 90 * 1000;     // rolling window
+const CALM_MS = 10 * 60 * 1000;  // 10 quiet minutes => de-escalate
+const ESCALATE_COOLDOWN = 60 * 1000;
+
+function onBark(rms) {
+  logEvent('bark', `rms=${rms.toFixed(3)} tier=${state.tier} active=${withinActiveHours()}`);
+  const dot = document.getElementById('dot');
+  dot.classList.add('bark');
+  setTimeout(() => dot.classList.remove('bark'), 600);
+  barkFlashUntil = Date.now() + 2000;
+  setMicStatus('🐶 Bark detected!', '#e07a5f');
+  document.getElementById('bark-count').textContent =
+    getLog().filter(e => e.type === 'bark' && e.t.slice(0, 10) === new Date().toISOString().slice(0, 10)).length + ' barks';
+
+  if (!withinActiveHours()) return; // logged for the data, but stay dark and silent
+  const now = Date.now();
+  state.barkTimes.push(now);
+  state.barkTimes = state.barkTimes.filter(t => now - t < WINDOW_MS);
+
+  if (state.tier === 0) {
+    escalateTo(1);
+  } else if (
+    state.barkTimes.length >= ESCALATE_BARKS &&
+    now - state.lastEscalation > ESCALATE_COOLDOWN
+  ) {
+    if (state.tier < 3) escalateTo(state.tier + 1);
+    else notifyOwner();
+  }
+}
+
+function escalateTo(n) {
+  // skip tiers with no content configured
+  while (n <= 3 && !(state.cfg['tier' + n] || '').trim()) n++;
+  if (n > 3) { notifyOwner(); return; }
+  state.tier = n;
+  state.lastEscalation = Date.now();
+  state.barkTimes = [];
+  playTier(n);
+  setModeLabel();
+  logEvent('escalate', `tier=${n}`);
+}
+
+function deescalate() {
+  if (state.tier === 0) return;
+  logEvent('calm', `from tier=${state.tier}`);
+  state.tier = 0;
+  state.notified = false;
+  stopContent();
+  screenRest();
+  setModeLabel();
+}
+
+// de-escalation check every 30s
+setInterval(() => {
+  if (state.tier > 0 && Date.now() - lastBark > CALM_MS) deescalate();
+  enforceActiveHours();
+}, 30 * 1000);
+
+// device clock on the resting screen — makes timezone problems visible at a glance
+function updateClock() {
+  const el = document.getElementById('idle-clock');
+  if (el) el.textContent = 'Device time: ' +
+    new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
+    (state.cfg ? `  ·  active ${state.cfg.start || '08:00'}–${state.cfg.end || '18:00'}` : '');
+}
+setInterval(updateClock, 30 * 1000);
+updateClock();
+
+function setModeLabel() {
+  const labels = ['resting', 'tier 1 · calm music', 'tier 2 · nature', 'tier 3 · your voice'];
+  document.getElementById('mode-label').textContent = labels[state.tier];
+  document.getElementById('idle-msg').textContent =
+    withinActiveHours() ? 'Resting — listening for Mika' : 'Outside active hours — sleeping';
+}
+
+/* ---------- Owner notification (ntfy.sh) ---------- */
+function notifyOwner() {
+  if (state.notified || !state.cfg.ntfy) return;
+  state.notified = true;
+  logEvent('notify', 'all tiers exhausted');
+  fetch('https://ntfy.sh/' + encodeURIComponent(state.cfg.ntfy), {
+    method: 'POST',
+    body: 'Still barking after all calming tiers. Might be worth checking the camera.',
+    headers: { Title: 'Crate Companion', Priority: 'high', Tags: 'dog' },
+  }).catch(() => {});
+}
+
+/* ---------- Active hours ---------- */
+function withinActiveHours() {
+  const now = new Date();
+  const cur = now.getHours() * 60 + now.getMinutes();
+  const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+  const s = toMin(state.cfg.start || '08:00');
+  const e = toMin(state.cfg.end || '18:00');
+  if (s === e) return true; // identical start/end = always active
+  // window crossing midnight (e.g. 18:00-01:00) wraps instead of never matching
+  return s < e ? (cur >= s && cur < e) : (cur >= s || cur < e);
+}
+function enforceActiveHours() {
+  if (!withinActiveHours() && state.tier > 0) {
+    deescalate();
+  }
+  setModeLabel();
+}
+
+/* ---------- Settings panel ---------- */
+const panel = document.getElementById('panel');
+let tapCount = 0, tapTimer = null;
+document.getElementById('statusbar').addEventListener('click', () => {
+  tapCount++;
+  clearTimeout(tapTimer);
+  tapTimer = setTimeout(() => (tapCount = 0), 1500);
+  if (tapCount >= 5) { tapCount = 0; openPanel(); }
+});
+
+function openPanel() {
+  const c = state.cfg || {};
+  document.getElementById('cfg-tier1').value = c.tier1 || DEFAULTS.tier1;
+  document.getElementById('cfg-tier2').value = c.tier2 || DEFAULTS.tier2;
+  document.getElementById('cfg-tier3').value = c.tier3 || DEFAULTS.tier3;
+  document.getElementById('cfg-sensitivity').value = c.sensitivity || '4';
+  document.getElementById('cfg-start').value = c.start || '08:00';
+  document.getElementById('cfg-end').value = c.end || '18:00';
+  document.getElementById('cfg-ntfy').value = c.ntfy || DEFAULTS.ntfy;
+  renderLogPreview();
+  panel.classList.add('open');
+}
+
+document.getElementById('btn-save').addEventListener('click', async () => {
+  state.cfg = {
+    tier1: document.getElementById('cfg-tier1').value.trim(),
+    tier2: document.getElementById('cfg-tier2').value.trim(),
+    tier3: document.getElementById('cfg-tier3').value.trim(),
+    sensitivity: document.getElementById('cfg-sensitivity').value,
+    start: document.getElementById('cfg-start').value,
+    end: document.getElementById('cfg-end').value,
+    ntfy: document.getElementById('cfg-ntfy').value.trim(),
+  };
+  saveCfg(state.cfg);
+  panel.classList.remove('open');
+  logEvent('config', 'saved');
+  if (!state.audioCtx) {
+    try {
+      await startMic();
+    } catch (e) {
+      logEvent('error', 'mic unavailable: ' + e.name);
+      document.getElementById('idle-msg').textContent =
+        'Microphone blocked — allow mic access in browser settings, then reload';
+    }
+  }
+  setModeLabel();
+});
+
+document.getElementById('btn-export').addEventListener('click', () => {
+  const rows = [['timestamp', 'type', 'detail'], ...getLog().map(e => [e.t, e.type, e.detail])];
+  const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  a.download = 'crate-companion-log.csv';
+  a.click();
+});
+document.getElementById('btn-clearlog').addEventListener('click', () => {
+  localStorage.removeItem(LOG_KEY);
+  renderLogPreview();
+});
+
+/* ---------- Boot ---------- */
+loadYouTubeAPI();
+state.cfg = loadCfg();
+if (!state.cfg) {
+  openPanel(); // first run
+} else {
+  startMic().catch(() => openPanel());
+  setModeLabel();
+}
+</script>
+</body>
+</html>
